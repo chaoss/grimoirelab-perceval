@@ -40,7 +40,10 @@ from grimoirelab_toolkit.datetime import (datetime_utcnow,
                                           unixtime_to_datetime)
 from .archive import Archive, ArchiveManager
 from .credentials import CREDENTIAL_FIELDS, normalize_credentials
-from .errors import ArchiveError, BackendError, BackendCommandArgumentParserError
+from .errors import (ArchiveError,
+                     BackendError,
+                     BackendCommandArgumentParserError,
+                     CredentialError)
 from ._version import __version__
 
 
@@ -907,32 +910,20 @@ class BackendCommand:
             return
 
         if not getattr(self.parsed_args, 'secret_name', None):
-            raise ValueError("--secret-name is required when --secrets-manager is specified.")
+            raise RuntimeError("--secret-name is required when --secrets-manager is specified.")
 
         logging.debug("Processing credentials with %s", self.parsed_args.secrets_manager)
 
         try:
             manager = self._build_manager()
-
-            credentials = manager.resolve_credentials(
-                secret_name=self.parsed_args.secret_name,
-                field_names=CREDENTIAL_FIELDS,
-            )
         except Exception as e:
             raise RuntimeError('Error retrieving credentials from secret manager: %s' % str(e)) from e
 
-        # Convert the values to the type the backend expects
         try:
-            credentials = normalize_credentials(
-                credentials,
-                list_fields=self.BACKEND.CREDENTIAL_LIST_FIELDS,
-            )
-        except ValueError as e:
-            msg = (
-                f"Invalid credentials in secret '{self.parsed_args.secret_name}' "
-                f"for {self.BACKEND.__name__}: {e}"
-            )
-            raise RuntimeError(msg) from e
+            credentials = _retrieve_credentials(self.BACKEND, manager,
+                                                self.parsed_args.secret_name)
+        except CredentialError as e:
+            raise RuntimeError(str(e)) from e
 
         # Inject resolved credentials into parsed_args
         for param_name, value in credentials.items():
@@ -1063,12 +1054,28 @@ class BackendItemsGenerator:
     :param manager: archive manager where the items will be retrieved
     :param fetch_archive: If enabled, items are fetched from archives
     :param archived_after: return items archived after this date
+    :param credential_manager: credential manager used to retrieve
+        the credentials of the backend
+    :param secret_name: name of the secret, stored in the credential
+        manager, with the credentials of the backend
+
+    :raises CredentialError: when only one of `credential_manager`
+        and `secret_name` is given, or when the credentials can't
+        be retrieved or are invalid
     """
     def __init__(self, backend_class, backend_args, category,
                  filter_classified=False, manager=None,
-                 fetch_archive=False, archived_after=None):
+                 fetch_archive=False, archived_after=None,
+                 credential_manager=None, secret_name=None):
+        credentials = _retrieve_credentials(backend_class, credential_manager,
+                                            secret_name)
+
+        # Credentials must go last, so they override any
+        # argument with the same name in 'backend_args'
+        init_backend_args = {**backend_args, **credentials}
+
         init_args = find_signature_parameters(backend_class.__init__,
-                                              backend_args)
+                                              init_backend_args)
 
         if not fetch_archive:
             archive = manager.create_archive() if manager else None
@@ -1260,8 +1267,66 @@ def uuid(*args):
     return uuid_sha1
 
 
+def _retrieve_credentials(backend_class, credential_manager, secret_name):
+    """Retrieve the credentials of a backend from a credential manager.
+
+    The credentials stored in `secret_name` are retrieved from
+    `credential_manager`, so both must be given. When none of them
+    is given, there are no credentials to retrieve, so an empty dict
+    is returned.
+
+    The values are converted to the type the backend expects (see
+    `normalize_credentials`).
+
+    :param backend_class: backend class that will use the credentials
+    :param credential_manager: credential manager instance
+    :param secret_name: name of the secret in the credential manager
+
+    :returns: a dict with the credentials
+
+    :raises CredentialError: when only one of `credential_manager`
+        and `secret_name` is given, when the credentials can't be
+        retrieved from the credential manager, or when the secret
+        has invalid values
+    """
+    if not credential_manager and not secret_name:
+        return {}
+
+    if not credential_manager:
+        cause = f"A credential manager is required to retrieve the secret '{secret_name}'"
+        raise CredentialError(cause=cause)
+
+    if not secret_name:
+        cause = "A secret name is required to retrieve credentials from the credential manager"
+        raise CredentialError(cause=cause)
+
+    try:
+        credentials = credential_manager.resolve_credentials(
+            secret_name=secret_name,
+            field_names=CREDENTIAL_FIELDS,
+        )
+    except Exception as e:
+        cause = f"Error retrieving credentials from secret manager: {e}"
+        raise CredentialError(cause=cause) from e
+
+    try:
+        credentials = normalize_credentials(
+            credentials,
+            list_fields=backend_class.CREDENTIAL_LIST_FIELDS,
+        )
+    except ValueError as e:
+        cause = f"Invalid credentials in secret '{secret_name}' for {backend_class.__name__}: {e}"
+        raise CredentialError(cause=cause) from e
+
+    # Only the names of the fields are logged, never their values
+    logger.debug("Using %s from secret '%s'",
+                 ', '.join(credentials.keys()), secret_name)
+
+    return credentials
+
+
 def fetch(backend_class, backend_args, category, filter_classified=False,
-          manager=None):
+          manager=None, credential_manager=None, secret_name=None):
     """Fetch items using the given backend.
 
     Generator to get items using the given backend class. When
@@ -1271,6 +1336,10 @@ def fetch(backend_class, backend_args, category, filter_classified=False,
 
     The parameters needed to initialize the `backend` class and
     get the items are given using `backend_args` dict parameter.
+    When `secret_name` is given, the credentials stored in that
+    secret are retrieved from `credential_manager` and used to
+    initialize the backend. Credentials override the arguments
+    with the same name.
 
     :param backend_class: backend class to fetch items
     :param backend_args: dict of arguments needed to fetch the items
@@ -1278,11 +1347,26 @@ def fetch(backend_class, backend_args, category, filter_classified=False,
        If None, it will use the default backend category
     :param filter_classified: remove classified fields from the resulting items
     :param manager: archive manager needed to store the items
+    :param credential_manager: credential manager used to retrieve
+        the credentials of the backend
+    :param secret_name: name of the secret, stored in the credential
+        manager, with the credentials of the backend
 
     :returns: a generator of items
+
+    :raises CredentialError: when only one of `credential_manager`
+        and `secret_name` is given, or when the credentials can't
+        be retrieved or are invalid
     """
+    credentials = _retrieve_credentials(backend_class, credential_manager,
+                                        secret_name)
+
+    # Credentials must go last, so they override any
+    # argument with the same name in 'backend_args'
+    init_backend_args = {**backend_args, **credentials}
+
     init_args = find_signature_parameters(backend_class.__init__,
-                                          backend_args)
+                                          init_backend_args)
     archive = manager.create_archive() if manager else None
     init_args['archive'] = archive
 

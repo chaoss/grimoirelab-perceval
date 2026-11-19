@@ -56,6 +56,12 @@ class BackendError(BaseError):
     message = "%(cause)s"
 
 
+class CredentialError(BaseError):
+    """Generic error for credentials"""
+
+    message = "%(cause)s"
+
+
 class HttpClientError(BaseError):
     """Generic error for HTTP Cient"""
 
