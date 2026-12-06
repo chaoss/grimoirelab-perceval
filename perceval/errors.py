@@ -21,6 +21,8 @@
 #     Valerio Cosentino <valcos@bitergia.com>
 #
 
+from typing import Any
+
 
 class BaseError(Exception):
     """Base class for Perceval exceptions.
@@ -30,11 +32,11 @@ class BaseError(Exception):
     """
     message = 'Perceval base error'
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__()
         self.msg = self.message % kwargs
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.msg
 
 
@@ -79,12 +81,12 @@ class RateLimitError(BaseError):
 
     message = "%(cause)s; %(seconds_to_reset)s seconds to rate reset"
 
-    def __init__(self, **kwargs):
+    def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._seconds_to_reset = kwargs['seconds_to_reset']
 
     @property
-    def seconds_to_reset(self):
+    def seconds_to_reset(self) -> float:
         return self._seconds_to_reset
 
 
