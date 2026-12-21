@@ -32,10 +32,10 @@ import json
 import os
 import shutil
 import sqlite3
-import sys
 import tempfile
 import unittest
 import unittest.mock
+from typing import Annotated
 
 import dateutil.tz
 
@@ -62,6 +62,7 @@ from perceval.errors import (ArchiveError,
                              CredentialError)
 from perceval.utils import DEFAULT_DATETIME
 from base import TestCaseBackendArchive
+from grimoirelab_toolkit.credential_manager import CredentialManager, Secret
 from grimoirelab_toolkit.credential_manager.bw_manager import BitwardenManager
 import mocked_package
 from mocked_package.backend import (BackendA,
@@ -433,6 +434,26 @@ class ListCredentialBackendCommand(CredentialBackendCommand):
     """BackendCommand that uses ListCredentialBackend with secrets_manager enabled."""
 
     BACKEND = ListCredentialBackend
+
+
+class MockedCredentialManager(CredentialManager):
+    """Credential manager defined outside the toolkit"""
+
+    NAME = 'mocked'
+
+    def __init__(self,
+                 url: Annotated[str, "Mocked manager URL"],
+                 token: Annotated[str, Secret("Mocked manager token")],
+                 region: Annotated[str, "Mocked manager region"] = 'local'):
+        self.url = url
+        self.token = token
+        self.region = region
+
+    def get_secret(self, secret_name):
+        return {}
+
+    def extract_field(self, secret, field_name):
+        return secret.get(field_name)
 
 
 class TestBackend(unittest.TestCase):
@@ -1285,6 +1306,7 @@ class TestBackendCommandArgumentParser(unittest.TestCase):
             'PERCEVAL_VAULT_URL': 'http://vault:8200',
             'PERCEVAL_VAULT_TOKEN': 'hvs.env_token',
             'PERCEVAL_VAULT_CERTIFICATE': '/path/to/ca.crt',
+            'PERCEVAL_VAULT_MOUNT_POINT': 'grimoirelab',
         }
 
         with unittest.mock.patch.dict(os.environ, env):
@@ -1297,13 +1319,34 @@ class TestBackendCommandArgumentParser(unittest.TestCase):
         self.assertEqual(parsed_args.vault_url, 'http://vault:8200')
         self.assertEqual(parsed_args.vault_token, 'hvs.env_token')
         self.assertEqual(parsed_args.vault_certificate, '/path/to/ca.crt')
+        self.assertEqual(parsed_args.vault_mount_point, 'grimoirelab')
+
+    def test_secrets_manager_arguments_from_managers(self):
+        """Test whether the arguments of any available credential manager are parsed"""
+
+        env = {
+            'PERCEVAL_MOCKED_TOKEN': 'env_token',
+        }
+
+        with unittest.mock.patch.dict(os.environ, env):
+            parser = BackendCommandArgumentParser(MockedBackend,
+                                                  secrets_manager=True)
+            args = ['--secrets-manager', 'mocked',
+                    '--secret-name', 'test-item',
+                    '--mocked-url', 'http://mocked']
+            parsed_args = parser.parse(*args)
+
+        self.assertEqual(parsed_args.secrets_manager, 'mocked')
+        self.assertEqual(parsed_args.mocked_url, 'http://mocked')
+        self.assertEqual(parsed_args.mocked_token, 'env_token')
+        self.assertIsNone(parsed_args.mocked_region)
 
     def test_secrets_manager_arguments_integration_with_command(self):
         """Test end-to-end credential injection through BackendCommand._pre_init"""
         item = {'login': {'user': 'alice', 'password': 'secret'},
                 'fields': [{'name': 'api_token', 'value': 'tok123'}]}
 
-        with unittest.mock.patch.object(BitwardenManager, '__init__', lambda self, *a, **kw: None), \
+        with unittest.mock.patch.object(BitwardenManager, '__init__', autospec=True, return_value=None), \
              unittest.mock.patch.object(BitwardenManager, 'login'), \
              unittest.mock.patch.object(BitwardenManager, 'logout'), \
              unittest.mock.patch.object(BitwardenManager, 'get_secret', return_value=item) as mock_get:
@@ -1452,7 +1495,7 @@ class TestBackendCommandPreInit(unittest.TestCase):
 
         item = {'fields': [{'name': 'api_token', 'value': ''}]}
 
-        with unittest.mock.patch.object(BitwardenManager, '__init__', lambda self, *a, **kw: None), \
+        with unittest.mock.patch.object(BitwardenManager, '__init__', autospec=True, return_value=None), \
              unittest.mock.patch.object(BitwardenManager, 'login'), \
              unittest.mock.patch.object(BitwardenManager, 'logout'), \
              unittest.mock.patch.object(BitwardenManager, 'get_secret', return_value=item):
@@ -1521,10 +1564,8 @@ class TestBackendCommandPreInit(unittest.TestCase):
     def test_manager_not_installed(self):
         """Test whether the command fails when the secrets manager is not installed"""
 
-        # Setting a module to None in 'sys.modules' makes its import fail
-        modules = {'grimoirelab_toolkit.credential_manager.hc_manager': None}
-
-        with unittest.mock.patch.dict(sys.modules, modules):
+        # HashiCorp Vault manager is not available without 'hvac'
+        with unittest.mock.patch('grimoirelab_toolkit.credential_manager.hc_manager.hvac', None):
             args = ['--output', self.fout_path, 'http://example.com/',
                     '--secrets-manager', 'hashicorp',
                     '--secret-name', 'my-item',
@@ -1533,6 +1574,43 @@ class TestBackendCommandPreInit(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 CredentialBackendCommand(*args)
         self.assertIn('Error retrieving credentials', str(ctx.exception))
+        self.assertIn("'hashicorp' credential manager is not available", str(ctx.exception))
+
+    def test_credentials_from_any_manager(self):
+        """Test whether credentials are retrieved from any available credential manager"""
+
+        secret = {'user': 'alice', 'password': 'secret123'}
+
+        with unittest.mock.patch.object(MockedCredentialManager, 'get_secret',
+                                        autospec=True, return_value=secret) as mock_get:
+            args = ['--output', self.fout_path, 'http://example.com/',
+                    '--secrets-manager', 'mocked',
+                    '--secret-name', 'my-item',
+                    '--mocked-url', 'http://mocked',
+                    '--mocked-token', 'mtoken']
+            cmd = CredentialBackendCommand(*args)
+
+        self.assertEqual(cmd.parsed_args.user, 'alice')
+        self.assertEqual(cmd.parsed_args.password, 'secret123')
+
+        manager, secret_name = mock_get.call_args.args
+        self.assertIsInstance(manager, MockedCredentialManager)
+        self.assertEqual(manager.url, 'http://mocked')
+        self.assertEqual(manager.token, 'mtoken')
+        self.assertEqual(manager.region, 'local')
+        self.assertEqual(secret_name, 'my-item')
+
+    def test_manager_missing_parameters(self):
+        """Test whether the command fails when the parameters of the manager are missing"""
+
+        args = ['--output', self.fout_path, 'http://example.com/',
+                '--secrets-manager', 'mocked',
+                '--secret-name', 'my-item',
+                '--mocked-url', 'http://mocked']
+        with self.assertRaises(RuntimeError) as ctx:
+            CredentialBackendCommand(*args)
+        self.assertIn("Missing parameters for 'mocked' credential manager: token",
+                      str(ctx.exception))
 
 
 class TestBackendCommand(unittest.TestCase):

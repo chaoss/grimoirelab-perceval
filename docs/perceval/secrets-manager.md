@@ -29,6 +29,11 @@ All secrets manager providers share the following arguments:
 - `--secrets-manager` — Provider to use: `bitwarden` or `hashicorp`
 - `--secret-name` — Name of the secret entry in the secrets manager
 
+The providers and their arguments are the credential managers available
+in `grimoirelab-toolkit`; `perceval <backend> --help` lists them. Each
+provider argument can also be set with an environment variable named
+after it, e.g. `PERCEVAL_VAULT_TOKEN` for `--vault-token`.
+
 Credentials must be stored in the vault using the same field names that
 Perceval expects: `user`, `password`, `api_token`, `email`, `access_token`,
 `user_id`. Perceval automatically looks up all of these fields and uses
@@ -102,6 +107,8 @@ HashiCorp-specific arguments:
 - `--vault-url` — HashiCorp Vault server URL
 - `--vault-token` — Vault authentication token
 - `--vault-certificate` — Path to CA certificate for TLS verification (optional)
+- `--vault-mount-point` — Path where the KV version 2 secrets engine is
+  mounted (optional; `secret` by default)
 
 ### Example
 ```
@@ -126,11 +133,15 @@ be retrieved or are invalid, `perceval.errors.CredentialError` is
 raised.
 
 ```python
-from grimoirelab_toolkit.credential_manager.hc_manager import HashicorpManager
+from grimoirelab_toolkit.credential_manager import create_credential_manager
 from perceval.backend import BackendItemsGenerator
 from perceval.backends.core.github import GitHub
 
-manager = HashicorpManager('https://vault.example.com', 'hvs.your-token')
+manager = create_credential_manager(
+    'hashicorp',
+    url='https://vault.example.com',
+    token='hvs.your-token'
+)
 
 args = {'owner': 'chaoss', 'repository': 'grimoirelab-perceval'}
 
@@ -141,9 +152,13 @@ with BackendItemsGenerator(GitHub, args, 'issue',
         print(item['uuid'])
 ```
 
-Any credential manager from `grimoirelab-toolkit` can be used. The
-secret name for HashiCorp Vault is the path of the secret in the
-`secret` KV engine, so `GitHub` is read from `secret/GitHub`.
+`create_credential_manager` takes the name of the manager and the
+values of its parameters, which `available_managers` describes:
+`client_id`, `client_secret` and `master_password` for Bitwarden,
+and `url`, `token`, `certificate` and `mount_point` for HashiCorp
+Vault. The secret name for HashiCorp Vault is the path of the secret
+in the KV engine mounted at `mount_point` (`secret` by default), so
+`GitHub` is read from `secret/GitHub`.
 
 The managers are also available in `grimoirelab-toolkit` via the
 `CredentialManager` base class:
