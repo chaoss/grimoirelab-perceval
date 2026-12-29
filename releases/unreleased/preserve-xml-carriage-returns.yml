@@ -1,0 +1,8 @@
+---
+title: Preserve valid carriage returns in Bugzilla XML
+category: fixed
+author: mshahabyousaf-art
+issue: 928
+notes: >
+  Preserve line endings in Bugzilla issue descriptions and comments
+  without introducing unwanted spaces during XML sanitization.

@@ -229,6 +229,14 @@ class TestRemoveInvalidXMLChars(unittest.TestCase):
         self.assertNotEqual(purged_xml, raw_xml)
         self.assertEqual(len(purged_xml), len(raw_xml))
 
+    def test_preserve_valid_xml_whitespace(self):
+        raw_xml = '<text>first\tsecond\rthird\r\nfourth\nfifth</text>'
+        self.assertEqual(remove_invalid_xml_chars(raw_xml), raw_xml)
+
+    def test_replace_invalid_xml_controls(self):
+        raw_xml = '<text>\x00\x08\x0b\x0c\x0e\x1f</text>'
+        self.assertEqual(remove_invalid_xml_chars(raw_xml), '<text>      </text>')
+
 
 class TestXMLtoDict(unittest.TestCase):
     """Unit tests for xml_to_dict"""
