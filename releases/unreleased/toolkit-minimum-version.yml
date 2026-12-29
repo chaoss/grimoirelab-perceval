@@ -1,0 +1,10 @@
+---
+title: Minimum version of grimoirelab-toolkit
+category: fixed
+author: Santiago Dueñas <sduenas@grimoirelab.org>
+issue: null
+notes: >
+  Perceval failed to start when an older version of
+  `grimoirelab-toolkit` was installed, because the credential
+  managers are created with functions added in version 1.3.0.
+  This version is now the minimum required.
