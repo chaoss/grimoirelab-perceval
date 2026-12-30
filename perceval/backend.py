@@ -24,8 +24,11 @@
 #     animesh <animuz111@gmail.com>
 #
 
+from __future__ import annotations
+
 import argparse
 import collections
+import datetime
 import hashlib
 import importlib
 import json
@@ -33,6 +36,9 @@ import logging
 import os
 import pkgutil
 import sys
+from collections.abc import Iterator, Sequence
+from types import ModuleType, TracebackType
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from grimoirelab_toolkit.credential_manager import (available_managers,
                                                     create_credential_manager)
@@ -49,6 +55,11 @@ from .errors import (ArchiveError,
                      CredentialError)
 from ._version import __version__
 
+if TYPE_CHECKING:
+    from grimoirelab_toolkit.credential_manager import (CredentialManager,
+                                                        ManagerParameter,
+                                                        ManagerSpec)
+
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +68,8 @@ ARCHIVES_DEFAULT_PATH = '~/.perceval/archives/'
 DEFAULT_SEARCH_FIELD = 'item_id'
 
 OriginUniqueField = collections.namedtuple('OriginUniqueField', 'name type')
+
+_T = TypeVar('_T')
 
 
 class Backend:
@@ -223,7 +236,8 @@ class Backend:
     Any other field is passed to the backend as a single value.
     """
 
-    def __init__(self, origin, tag=None, archive=None, blacklist_ids=None, ssl_verify=True):
+    def __init__(self, origin: str, tag: str | None = None, archive: Archive | None = None,
+                 blacklist_ids: list[Any] | None = None, ssl_verify: bool = True) -> None:
         self._origin = origin
         self.tag = tag if tag else origin
         self.archive = archive or None
@@ -232,23 +246,23 @@ class Backend:
         self._ssl_verify = ssl_verify
 
     @property
-    def origin(self):
+    def origin(self) -> str:
         return self._origin
 
     @property
-    def summary(self):
+    def summary(self) -> Summary | None:
         return self._summary
 
     @property
-    def archive(self):
+    def archive(self) -> Archive | None:
         return self._archive
 
     @property
-    def ssl_verify(self):
+    def ssl_verify(self) -> bool:
         return self._ssl_verify
 
     @archive.setter
-    def archive(self, obj):
+    def archive(self, obj: Archive | None) -> None:
         if obj and not isinstance(obj, Archive):
             msg = "obj is not an instance of Archive. %s object given" \
                 % (str(type(obj)))
@@ -257,17 +271,17 @@ class Backend:
         self._archive = obj
 
     @property
-    def categories(self):
+    def categories(self) -> list[str]:
         """See :data:`CATEGORIES`."""
         return self.CATEGORIES
 
     @property
-    def origin_unique_field(self):
+    def origin_unique_field(self) -> OriginUniqueField | None:
         """See :data:`ORIGIN_UNIQUE_FIELD`."""
         return self.ORIGIN_UNIQUE_FIELD
 
     @property
-    def classified_fields(self):
+    def classified_fields(self) -> list[str]:
         """A list of fields to be hidden from results.
 
         Fields are represented as a list of strings, where each string is a
@@ -278,7 +292,7 @@ class Backend:
         cfs = ['.'.join(cf) for cf in self.CLASSIFIED_FIELDS]
         return cfs
 
-    def fetch_items(self, category, **kwargs):
+    def fetch_items(self, category: str, **kwargs: Any) -> Iterator[dict[str, Any]]:
         """Retrieve raw data from the repository.
 
         This method is to be implemented by implementors of Backend, and is
@@ -303,7 +317,8 @@ class Backend:
         """
         raise NotImplementedError
 
-    def fetch(self, category, filter_classified=False, **kwargs):
+    def fetch(self, category: str, filter_classified: bool = False,
+              **kwargs: Any) -> Iterator[dict[str, Any]]:
         """Fetch items from the repository.
 
         The method retrieves items from a repository.
@@ -352,7 +367,7 @@ class Backend:
 
             yield metadata_item
 
-    def fetch_from_archive(self):
+    def fetch_from_archive(self) -> Iterator[dict[str, Any]]:
         """Fetch the questions from an archive.
 
         It returns the items stored within an archive. If this method is called but
@@ -374,7 +389,7 @@ class Backend:
 
             yield metadata_item
 
-    def _update_summary(self, item):
+    def _update_summary(self, item: dict[str, Any]) -> None:
         """Update the summary with an item.
 
         Items of the categories listed in `REMOVED_CATEGORIES`
@@ -387,7 +402,7 @@ class Backend:
         else:
             self.summary.update(item)
 
-    def filter_classified_data(self, item):
+    def filter_classified_data(self, item: dict[str, Any]) -> dict[str, Any]:
         """Remove classified or confidential data from an item.
 
         It removes those fields that contain data considered as classified.
@@ -412,7 +427,7 @@ class Backend:
 
         return item
 
-    def search_fields(self, item):
+    def search_fields(self, item: dict[str, Any]) -> dict[str, Any]:
         """Add search fields to an item.
 
         It adds the values of the fields defined in `SEARCH_FIELDS` class attribute with
@@ -448,7 +463,7 @@ class Backend:
 
         return search_fields
 
-    def metadata(self, item, filter_classified=False):
+    def metadata(self, item: dict[str, Any], filter_classified: bool = False) -> dict[str, Any]:
         """Add metadata to an item.
 
         It adds metadata to a given item such as how and
@@ -476,7 +491,7 @@ class Backend:
         return item
 
     @classmethod
-    def has_archiving(cls):
+    def has_archiving(cls) -> bool:
         """Whether or not this backend supports archiving requests.
 
         For implementors, this means whether :func:`_init_client` can be called
@@ -491,7 +506,7 @@ class Backend:
         raise NotImplementedError
 
     @classmethod
-    def has_resuming(cls):
+    def has_resuming(cls) -> bool:
         """Whether this backend supports resuming interrupted collections.
 
         When interrupted, some backends may support resuming the collection by
@@ -531,7 +546,7 @@ class Backend:
         raise NotImplementedError
 
     @staticmethod
-    def metadata_id(item):
+    def metadata_id(item: dict[str, Any]) -> str:
         """Produce a unique identifier for an item.
 
         Given one of the items produced by :func:`fetch_items`, produce a
@@ -543,7 +558,7 @@ class Backend:
         raise NotImplementedError
 
     @staticmethod
-    def metadata_updated_on(item):
+    def metadata_updated_on(item: dict[str, Any]) -> float:
         """Determine the last time an item was updated.
 
         Given one of the items produced by :func:`fetch_items`, attempt to
@@ -555,7 +570,7 @@ class Backend:
         raise NotImplementedError
 
     @staticmethod
-    def metadata_category(item):
+    def metadata_category(item: dict[str, Any]) -> str:
         """Identify the category of a given item.
 
         Every item returned by :func:`fetch_items` should belong to exactly one
@@ -571,7 +586,7 @@ class Backend:
         """
         raise NotImplementedError
 
-    def _init_client(self, from_archive=False):
+    def _init_client(self, from_archive: bool = False) -> Any:
         """Initialize the client to be used by the backend.
 
         Many backends use a persistent HTTP client to retrieve information from
@@ -596,7 +611,7 @@ class Backend:
         """
         raise NotImplementedError
 
-    def _skip_item(self, item):
+    def _skip_item(self, item: dict[str, Any]) -> bool:
         if not self.origin_unique_field:
             return False
 
@@ -608,7 +623,8 @@ class Backend:
         return False
 
 
-def _find_value_from_nested_dict(nested_dict, path_to_field):
+def _find_value_from_nested_dict(nested_dict: dict[str, Any] | None,
+                                 path_to_field: Sequence[str]) -> Any:
     if len(path_to_field) == 0:
         raise IndexError
 
@@ -621,7 +637,8 @@ def _find_value_from_nested_dict(nested_dict, path_to_field):
         return _find_value_from_nested_dict(nested_dict[key], path_to_field[1:])
 
 
-def _remove_key_from_nested_dictlist(nested_dictlist, path_to_field):
+def _remove_key_from_nested_dictlist(nested_dictlist: dict[str, Any] | list[Any],
+                                     path_to_field: Sequence[str]) -> None:
     if len(path_to_field) == 0:
         return
 
@@ -658,10 +675,12 @@ class BackendCommandArgumentParser:
         to `True`
     """
 
-    def __init__(self, backend, from_date=False, to_date=False, offset=False,
-                 basic_auth=False, token_auth=False, archive=False,
-                 aliases=None, blacklist=False, ssl_verify=False,
-                 secrets_manager=False):
+    def __init__(self, backend: type[Backend], from_date: bool = False,
+                 to_date: bool = False, offset: bool = False,
+                 basic_auth: bool = False, token_auth: bool = False,
+                 archive: bool = False, aliases: dict[str, str] | None = None,
+                 blacklist: bool = False, ssl_verify: bool = False,
+                 secrets_manager: bool = False) -> None:
         self._from_date = from_date
         self._to_date = to_date
         self._archive = archive
@@ -723,7 +742,7 @@ class BackendCommandArgumentParser:
 
         self._set_output_arguments()
 
-    def parse(self, *args):
+    def parse(self, *args: str) -> argparse.Namespace:
         """Parse a list of arguments.
 
         Parse argument strings needed to run a backend command. The result
@@ -760,7 +779,7 @@ class BackendCommandArgumentParser:
 
         return parsed_args
 
-    def _set_auth_arguments(self, basic_auth=True, token_auth=False):
+    def _set_auth_arguments(self, basic_auth: bool = True, token_auth: bool = False) -> None:
         """Activate authentication arguments parsing"""
 
         group = self.parser.add_argument_group('authentication arguments')
@@ -774,7 +793,7 @@ class BackendCommandArgumentParser:
             group.add_argument('-t', '--api-token', dest='api_token',
                                help="backend authentication token / API key")
 
-    def _set_archive_arguments(self):
+    def _set_archive_arguments(self) -> None:
         """Activate archive arguments parsing"""
 
         group = self.parser.add_argument_group('archive arguments')
@@ -787,7 +806,7 @@ class BackendCommandArgumentParser:
         group.add_argument('--archived-since', dest='archived_since', default='1970-01-01',
                            help="retrieve items archived since the given date")
 
-    def _set_output_arguments(self):
+    def _set_output_arguments(self) -> None:
         """Activate output arguments parsing"""
 
         group = self.parser.add_argument_group('output arguments')
@@ -797,7 +816,7 @@ class BackendCommandArgumentParser:
         group.add_argument('--json-line', dest='json_line', action='store_true',
                            help="produce a JSON line for each output item")
 
-    def _set_secrets_manager_arguments(self):
+    def _set_secrets_manager_arguments(self) -> None:
         """Activate secret manager arguments parsing.
 
         The arguments of each secrets manager are generated from
@@ -846,7 +865,7 @@ class BackendCommand:
     """
     BACKEND = None
 
-    def __init__(self, *args, debug=False):
+    def __init__(self, *args: str, debug: bool = False) -> None:
         parser = self.setup_cmd_parser()
 
         parser.parser.prog = "perceval %s" % self.BACKEND.__name__.lower()
@@ -861,7 +880,7 @@ class BackendCommand:
         self.outfile = self.parsed_args.outfile
         self.json_line = self.parsed_args.json_line
 
-    def run(self):
+    def run(self) -> None:
         """Fetch and write items.
 
         This method runs the backend to fetch the items from the given
@@ -898,7 +917,7 @@ class BackendCommand:
             except Exception as e:
                 logger.exception(f"Error!: {e}", exc_info=self.debug)
 
-    def _pre_init(self):
+    def _pre_init(self) -> None:
         """Override to execute before backend is initialized.
 
         This method handles fetching credentials from a secrets manager
@@ -929,7 +948,7 @@ class BackendCommand:
             setattr(self.parsed_args, param_name, value)
             logger.info('Using %s from secrets manager', param_name)
 
-    def _build_manager(self):
+    def _build_manager(self) -> CredentialManager:
         """Build and return a credential manager instance from parsed CLI args.
 
         :returns: A credential manager instance
@@ -945,11 +964,11 @@ class BackendCommand:
 
         return create_credential_manager(name, **config)
 
-    def _post_init(self):
+    def _post_init(self) -> None:
         """Override to execute after backend is initialized."""
         pass
 
-    def _initialize_archive(self):
+    def _initialize_archive(self) -> None:
         """Initialize archive based on the parsed parameters."""
 
         if 'archive_path' not in self.parsed_args:
@@ -966,7 +985,7 @@ class BackendCommand:
 
         self.archive_manager = manager
 
-    def _log_summary(self, summary):
+    def _log_summary(self, summary: Summary) -> None:
         """Write a formatted summary to the log."""
 
         template = (
@@ -1007,7 +1026,7 @@ class BackendCommand:
         logger.info(message)
 
     @classmethod
-    def setup_cmd_parser(cls):
+    def setup_cmd_parser(cls) -> BackendCommandArgumentParser:
         raise NotImplementedError
 
 
@@ -1044,10 +1063,12 @@ class BackendItemsGenerator:
         and `secret_name` is given, or when the credentials can't
         be retrieved or are invalid
     """
-    def __init__(self, backend_class, backend_args, category,
-                 filter_classified=False, manager=None,
-                 fetch_archive=False, archived_after=None,
-                 credential_manager=None, secret_name=None):
+    def __init__(self, backend_class: type[Backend], backend_args: dict[str, Any],
+                 category: str | None, filter_classified: bool = False,
+                 manager: ArchiveManager | None = None, fetch_archive: bool = False,
+                 archived_after: datetime.datetime | None = None,
+                 credential_manager: CredentialManager | None = None,
+                 secret_name: str | None = None) -> None:
         credentials = _retrieve_credentials(backend_class, credential_manager,
                                             secret_name)
 
@@ -1071,21 +1092,24 @@ class BackendItemsGenerator:
 
         self.items = items
 
-    def __enter__(self):
+    def __enter__(self) -> BackendItemsGenerator:
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb):
+    def __exit__(self, exc_type: type[BaseException] | None,
+                 exc_val: BaseException | None,
+                 exc_tb: TracebackType | None) -> None:
         self.backend = None
         self.items = None
 
     @property
-    def summary(self):
+    def summary(self) -> Summary | None:
         """Return the summary object of the last fetch execution"""
 
         return self.backend.summary
 
-    def __fetch(self, backend_args, category, filter_classified=False,
-                manager=None):
+    def __fetch(self, backend_args: dict[str, Any], category: str | None,
+                filter_classified: bool = False,
+                manager: ArchiveManager | None = None) -> Iterator[dict[str, Any]]:
         """Fetch items using the given backend.
 
         Generator to get items using the backend. When an archive manager
@@ -1123,7 +1147,8 @@ class BackendItemsGenerator:
                 manager.remove_archive(archive_path)
             raise e
 
-    def __fetch_from_archive(self, category, manager, archived_after):
+    def __fetch_from_archive(self, category: str | None, manager: ArchiveManager | None,
+                             archived_after: datetime.datetime | None) -> Iterator[dict[str, Any]]:
         """Fetch items from an archive manager.
 
         Generator to get the items of a category (previously fetched
@@ -1170,7 +1195,7 @@ class Summary:
     Finally, the summary also includes some extra fields, which can
     be used by any backend to include fetch-specific information.
     """
-    def __init__(self):
+    def __init__(self) -> None:
         self.fetched = 0
         self.skipped = 0
         self.removed = 0
@@ -1184,12 +1209,12 @@ class Summary:
         self.extras = None
 
     @property
-    def total(self):
+    def total(self) -> int:
         """Number of items retrieved. This includes fetched, skipped and removed items."""
 
         return self.fetched + self.skipped + self.removed
 
-    def update(self, item):
+    def update(self, item: dict[str, Any]) -> None:
         """Update the summary attributes by accessing the item data.
 
         :param item: a Perceval item
@@ -1208,7 +1233,7 @@ class Summary:
             self.min_offset = offset if self.min_offset is None else min(self.min_offset, offset)
             self.max_offset = offset if self.max_offset is None else max(self.max_offset, offset)
 
-    def update_removed(self):
+    def update_removed(self) -> None:
         """Count an item removed from the repository.
 
         Only the number of removed items is updated; the
@@ -1217,7 +1242,7 @@ class Summary:
         self.removed += 1
 
 
-def uuid(*args):
+def uuid(*args: str) -> str:
     """Generate a UUID based on the given parameters.
 
     The UUID will be the SHA1 of the concatenation of the values
@@ -1232,7 +1257,7 @@ def uuid(*args):
     :raises ValueError: when anyone of the values is not a string,
         is empty or `None`.
     """
-    def check_value(v):
+    def check_value(v: Any) -> str:
         if not isinstance(v, str):
             raise ValueError("%s value is not a string instance" % str(v))
         elif not v:
@@ -1248,13 +1273,15 @@ def uuid(*args):
     return uuid_sha1
 
 
-def _manager_argument_dest(spec, param):
+def _manager_argument_dest(spec: ManagerSpec, param: ManagerParameter) -> str:
     """Name of the argument of a credential manager's parameter"""
 
     return f"{spec.prefix}_{param.name}"
 
 
-def _retrieve_credentials(backend_class, credential_manager, secret_name):
+def _retrieve_credentials(backend_class: type[Backend],
+                          credential_manager: CredentialManager | None,
+                          secret_name: str | None) -> dict[str, str | list[str]]:
     """Retrieve the credentials of a backend from a credential manager.
 
     The credentials stored in `secret_name` are retrieved from
@@ -1312,8 +1339,11 @@ def _retrieve_credentials(backend_class, credential_manager, secret_name):
     return credentials
 
 
-def fetch(backend_class, backend_args, category, filter_classified=False,
-          manager=None, credential_manager=None, secret_name=None):
+def fetch(backend_class: type[Backend], backend_args: dict[str, Any],
+          category: str | None, filter_classified: bool = False,
+          manager: ArchiveManager | None = None,
+          credential_manager: CredentialManager | None = None,
+          secret_name: str | None = None) -> Iterator[dict[str, Any]]:
     """Fetch items using the given backend.
 
     Generator to get items using the given backend class. When
@@ -1378,8 +1408,9 @@ def fetch(backend_class, backend_args, category, filter_classified=False,
         raise e
 
 
-def fetch_from_archive(backend_class, backend_args, manager,
-                       category, archived_after):
+def fetch_from_archive(backend_class: type[Backend], backend_args: dict[str, Any],
+                       manager: ArchiveManager, category: str,
+                       archived_after: datetime.datetime) -> Iterator[dict[str, Any]]:
     """Fetch items from an archive manager.
 
     Generator to get the items of a category (previously fetched
@@ -1417,7 +1448,8 @@ def fetch_from_archive(backend_class, backend_args, manager,
             logger.warning("Ignoring %s archive due to: %s", filepath, str(e))
 
 
-def find_backends(top_package):
+def find_backends(top_package: ModuleType) -> tuple[dict[str, type[Backend]],
+                                                    dict[str, type[BackendCommand]]]:
     """Find available backends.
 
     Look for the Perceval backends and commands under `top_package`
@@ -1437,7 +1469,8 @@ def find_backends(top_package):
     return _import_backends(modules)
 
 
-def _import_backends(modules):
+def _import_backends(modules: list[str]) -> tuple[dict[str, type[Backend]],
+                                                  dict[str, type[BackendCommand]]]:
     for module in modules:
         importlib.import_module(module)
 
@@ -1450,7 +1483,7 @@ def _import_backends(modules):
     return backends, commands
 
 
-def _find_classes(parent, modules):
+def _find_classes(parent: type[_T], modules: list[str]) -> Iterator[tuple[str, type[_T]]]:
     parents = parent.__subclasses__()
 
     while parents:
