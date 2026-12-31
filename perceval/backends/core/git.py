@@ -869,6 +869,9 @@ class GitParser:
     def _handle_action_data(self, data):
         modes = self.__parse_data_list(data['modes'])
         indexes = self.__parse_data_list(data['indexes'])
+        data = dict(data)
+        data['file'] = self.__unquote_filepath(data['file'])
+        data['newfile'] = self.__unquote_filepath(data['newfile'])
         filename = data['newfile'] if data['newfile'] else data['file']
 
         if filename not in self.commit_files:
@@ -905,7 +908,7 @@ class GitParser:
                 self.commit_files[filename] = data
 
     def _handle_stats_data(self, data):
-        filename = data['file']
+        filename = self.__unquote_stats_filepath(data['file'])
 
         if filename not in self.commit_files:
             self.pending_files[filename] = {
@@ -916,6 +919,44 @@ class GitParser:
         else:
             self.commit_files[filename]['added'] = data['added']
             self.commit_files[filename]['removed'] = data['removed']
+
+    @staticmethod
+    def __unquote_filepath(filepath):
+        """Decode a filepath quoted by Git.
+
+        Git quotes a path that holds bytes outside printable ASCII, writing
+        it between double quotes and escaping those bytes in octal, so that
+        'caf\u00e9.txt' is logged as '"caf\\303\\251.txt"'. The path is
+        returned as it is when it is not quoted or cannot be decoded.
+        """
+        if not filepath or len(filepath) < 2:
+            return filepath
+        if not (filepath.startswith('"') and filepath.endswith('"')):
+            return filepath
+
+        try:
+            return filepath[1:-1] \
+                .encode('ascii', 'backslashreplace') \
+                .decode('unicode_escape') \
+                .encode('latin-1') \
+                .decode('utf-8')
+        except (UnicodeDecodeError, UnicodeEncodeError):
+            return filepath
+
+    @classmethod
+    def __unquote_stats_filepath(cls, filepath):
+        """Decode the filepath of a stats line, renames included.
+
+        A rename is written there as 'old => new'. Git quotes each of the
+        two paths on its own, and it does not use the '{old => new}' form
+        when it quotes, so each side is decoded separately.
+        """
+        parts = filepath.split(' => ')
+        if len(parts) > 1 and all(part.startswith('"') and part.endswith('"')
+                                  for part in parts):
+            return ' => '.join(cls.__unquote_filepath(part) for part in parts)
+
+        return cls.__unquote_filepath(filepath)
 
     def __parse_data_list(self, data, sep=' '):
         if data:

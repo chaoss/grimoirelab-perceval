@@ -1596,6 +1596,62 @@ class TestGitParser(TestCaseGit):
 
         self.assertDictEqual(commits[0], expected)
 
+    def test_parser_quoted_paths(self):
+        """Check whether paths quoted by Git are decoded"""
+
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "data/git/git_log_quoted_paths.txt"), 'r') as f:
+            parser = GitParser(f)
+            commits = [commit for commit in parser.parse()]
+
+        self.assertEqual(len(commits), 2)
+
+        expected_files = [
+            {
+                'file': 'café.txt',
+                'added': '1',
+                'removed': '0',
+                'modes': ['000000', '100644'],
+                'indexes': ['0000000', '587be6b'],
+                'action': 'A'
+            },
+            {
+                'file': 'olddir/documentación.txt',
+                'added': '1',
+                'removed': '0',
+                'modes': ['000000', '100644'],
+                'indexes': ['0000000', 'bca70f3'],
+                'action': 'A'
+            }
+        ]
+
+        self.assertListEqual(commits[0]['files'], expected_files)
+
+        # Git quotes each side of a rename on its own, so both are decoded
+        # and the stats are still matched to the right file
+        expected_renamed_files = [
+            {
+                'file': 'café.txt',
+                'newfile': 'café-renamed.txt',
+                'added': '0',
+                'removed': '0',
+                'modes': ['100644', '100644'],
+                'indexes': ['587be6b', '587be6b'],
+                'action': 'R100'
+            },
+            {
+                'file': 'olddir/documentación.txt',
+                'newfile': 'newdir/documentación.txt',
+                'added': '0',
+                'removed': '0',
+                'modes': ['100644', '100644'],
+                'indexes': ['bca70f3', 'bca70f3'],
+                'action': 'R100'
+            }
+        ]
+
+        self.assertListEqual(commits[1]['files'], expected_renamed_files)
+
     def test_parser_renamed_files_with_braces(self):
         """Check if renamed files with braces are correctly parsed"""
 
