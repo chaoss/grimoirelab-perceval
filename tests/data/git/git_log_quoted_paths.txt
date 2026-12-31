@@ -1,0 +1,25 @@
+commit 1aa6a09bb2071b8b2ce4212f19692b5593f2e9e2
+Author:     John Smith <jsmith@example.com>
+AuthorDate: Sun Nov 22 14:00:06 2026 +0100
+Commit:     John Smith <jsmith@example.com>
+CommitDate: Sun Nov 22 14:00:06 2026 +0100
+
+    Add files with non-ASCII names
+
+:000000 100644 0000000 587be6b A	"caf\303\251.txt"
+:000000 100644 0000000 bca70f3 A	"olddir/documentaci\303\263n.txt"
+1	0	"caf\303\251.txt"
+1	0	"olddir/documentaci\303\263n.txt"
+
+commit f5c029230f714da29bcd8f8344ebb2b3ca603ddf 1aa6a09bb2071b8b2ce4212f19692b5593f2e9e2 (HEAD -> refs/heads/main)
+Author:     John Smith <jsmith@example.com>
+AuthorDate: Sun Nov 22 14:30:06 2026 +0100
+Commit:     John Smith <jsmith@example.com>
+CommitDate: Sun Nov 22 14:30:06 2026 +0100
+
+    Rename the file and the directory
+
+:100644 100644 587be6b 587be6b R100	"caf\303\251.txt"	"caf\303\251-renamed.txt"
+:100644 100644 bca70f3 bca70f3 R100	"olddir/documentaci\303\263n.txt"	"newdir/documentaci\303\263n.txt"
+0	0	"caf\303\251.txt" => "caf\303\251-renamed.txt"
+0	0	"olddir/documentaci\303\263n.txt" => "newdir/documentaci\303\263n.txt"

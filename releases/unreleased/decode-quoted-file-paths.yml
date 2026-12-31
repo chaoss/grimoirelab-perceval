@@ -1,0 +1,11 @@
+---
+title: File paths quoted by Git
+category: fixed
+author: Rehaan Ajani <rehaanajani123@gmail.com>
+issue: null
+notes: >
+  Files whose path holds characters outside printable ASCII, such as
+  accented letters or non-Latin scripts, were reported with the path
+  Git had escaped, like `"caf\303\251.txt"` instead of `café.txt`.
+  These paths are now decoded, so the commits of a repository with
+  such files no longer carry unreadable names.
