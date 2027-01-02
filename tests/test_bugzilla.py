@@ -744,6 +744,17 @@ class TestBugzillaBackendParsers(unittest.TestCase):
         bugs = Bugzilla.parse_bugs_details(raw_xml)
         result = [bug for bug in bugs]
 
+    def test_parse_bugs_details_with_carriage_returns(self):
+        """XML line endings are normalized without introducing spaces"""
+
+        raw_xml = ('<bugzilla><bug><long_desc>'
+                   '<thetext>first\rsecond\r\nthird\nfourth</thetext>'
+                   '</long_desc></bug></bugzilla>')
+        bug = next(Bugzilla.parse_bugs_details(raw_xml))
+
+        self.assertEqual(bug['long_desc'][0]['thetext'][0]['__text__'],
+                         'first\nsecond\nthird\nfourth')
+
     def test_parse_invalid_bug_details(self):
         """Test whether it fails parsing an invalid XML with no bugs"""
 

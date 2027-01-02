@@ -214,7 +214,7 @@ def remove_invalid_xml_chars(raw_xml: str) -> str:
 
     :returns: a purged XML stream
     """
-    illegal_unichrs = [(0x00, 0x08), (0x0B, 0x1F),
+    illegal_unichrs = [(0x00, 0x08), (0x0B, 0x0C), (0x0E, 0x1F),
                        (0x7F, 0x84), (0x86, 0x9F)]
 
     illegal_ranges = ['%s-%s' % (chr(low), chr(high))
